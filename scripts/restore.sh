@@ -6,7 +6,7 @@ manifests=/etc/kubernetes/manifests
 export KUBECONFIG=/etc/kubernetes/admin.conf
 install -d -m 700 "$work/static"
 if ! command -v crictl >/dev/null; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -o Acquire::Retries=3 cri-tools
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=180 install -y -o Acquire::Retries=3 cri-tools
 fi
 image=$(awk '$1=="image:" {print $2; exit}' "$work/kubernetes/manifests/etcd.yaml")
 case "$image" in registry.k8s.io/etcd:*) ;; *) exit 1 ;; esac

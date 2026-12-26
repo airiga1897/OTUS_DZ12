@@ -17,7 +17,7 @@ SYSCTL
 sysctl --system
 
 apt-get update -o Acquire::Retries=3
-apt-get install -y containerd curl gpg openssl
+apt-get -o DPkg::Lock::Timeout=180 install -y containerd curl gpg openssl
 install -d /etc/containerd /etc/apt/keyrings
 containerd config default >/etc/containerd/config.toml
 sed -i 's/SystemdCgroup = false/SystemdCgroup = true/' /etc/containerd/config.toml
@@ -35,7 +35,7 @@ if [[ -z "$version" ]]; then
     version=$(apt-cache policy kubeadm | awk '/Candidate:/ {print $2}')
 fi
 [[ "$version" == "$minor".* ]]
-apt-get install -y "kubeadm=$version" "kubelet=$version" "kubectl=$version"
+apt-get -o DPkg::Lock::Timeout=180 install -y "kubeadm=$version" "kubelet=$version" "kubectl=$version"
 apt-mark hold kubeadm kubelet kubectl
 printf 'KUBELET_EXTRA_ARGS=--node-ip=%s\n' "$node_ip" >/etc/default/kubelet
 systemctl enable kubelet
