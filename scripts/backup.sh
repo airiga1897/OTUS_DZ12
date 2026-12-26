@@ -8,7 +8,11 @@ exec 9>/run/lock/dz12-backup.lock
 flock -w 120 9
 tmp=$(mktemp -d)
 snapshot="dz12-snapshot-$$.db"
-trap 'rm -f "/var/lib/etcd/$snapshot"; rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"' EXIT
+data_dir=$(kubectl -n kube-system get pod etcd-dz12-edge \
+    -o jsonpath='{.spec.volumes[?(@.name=="etcd-data")].hostPath.path}')
+[[ "$data_dir" == /var/lib/etcd || "$data_dir" == /var/lib/etcd-restored ]]
+trap 'rm -f "$data_dir/$snapshot"; rm -rf "$tmp"' EXIT
 
 etcd() {
     kubectl -n kube-system exec etcd-dz12-edge -- "$@"
@@ -19,7 +23,7 @@ etcd etcdctl --endpoints=https://127.0.0.1:2379 \
     --key=/etc/kubernetes/pki/etcd/healthcheck-client.key \
     snapshot save "/var/lib/etcd/$snapshot"
 etcd etcdutl snapshot status "/var/lib/etcd/$snapshot" -w json >"$tmp/status.json"
-mv "/var/lib/etcd/$snapshot" "$tmp/etcd.db"
+mv "$data_dir/$snapshot" "$tmp/etcd.db"
 kubectl -n portal get deployment,service,ingress,configmap,pvc -o yaml >"$tmp/portal.yaml"
 kubectl get pv dz12-wordpress dz12-mariadb -o yaml >"$tmp/volumes.yaml"
 tar -czf "$tmp/cluster.tar.gz" -C "$tmp" etcd.db status.json portal.yaml volumes.yaml \

@@ -5,6 +5,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 import re
 import shutil
 import ssl
@@ -15,7 +16,7 @@ import time
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from kubernetes import Kubernetes
+from kubernetes import Kubernetes, stage_restore
 from yc_profile import require_private_file
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -440,7 +441,24 @@ class Lab(Kubernetes):
             return "active" in state and "success" in state
         self.wait(f"{node}: {name}", ready, seconds=900)
 
-    def deploy(self):
+    def deploy(self, restore_backup=None):
+        if restore_backup is None:
+            if self.context.get("backup_output") and not self.context.get("portal_host"):
+                raise RuntimeError("Восстановление прервано. Удалите незавершённый стенд")
+            self.deploy_lab()
+            return
+        if self.inventory() or self.inventory_path.exists():
+            raise RuntimeError("Восстановление требует нового стенда")
+        with NamedTemporaryFile(dir=self.local, suffix=".tar.gz", delete=False) as handle:
+            staged = Path(handle.name)
+        try:
+            digest = stage_restore(restore_backup, staged)
+            self.context["backup_output"] = f"cluster-backup-restored-{uuid4().hex[:12]}.tar.gz"
+            self.deploy_lab((staged, digest))
+        finally:
+            staged.unlink(missing_ok=True)
+
+    def deploy_lab(self, restore=None):
         self.authenticate()
         if self.inventory_path.exists():
             raise RuntimeError("Сначала завершите начатое удаление")
@@ -458,7 +476,7 @@ class Lab(Kubernetes):
         self.provision()
         self.configure_ssh()
         host = str(ipaddress.IPv4Address(self.context["edge"]))
-        self.configure_cluster(host)
+        self.configure_cluster(host, restore)
         self.context["portal_host"] = host
         self.save_context()
         log(f"Портал готов по адресу https://{host}/")
@@ -547,7 +565,11 @@ def main():
     parser.add_argument("command", choices=("deploy", "open", "ssh", "verify", "destroy", "test-cycle"))
     parser.add_argument("--yc-profile", action="store_true",
                         help="использовать профиль YC CLI из .local/yc/config.yaml")
+    parser.add_argument("--restore-backup", type=Path,
+                        help="восстановить Kubernetes из архива на новом стенде")
     args = parser.parse_args()
+    if args.restore_backup is not None and args.command != "deploy":
+        parser.error("--restore-backup применяется только к deploy")
     deploy_started = False
     try:
         local = ROOT / ".local"
@@ -565,12 +587,17 @@ def main():
                 parser.error("укажите --yc-profile")
             lab = Lab()
             deploy_started = args.command == "deploy"
-            getattr(lab, args.command.replace("-", "_"))()
+            if deploy_started:
+                lab.deploy(args.restore_backup)
+            else:
+                getattr(lab, args.command.replace("-", "_"))()
         finally:
             lock.rmdir()
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError) as error:
         message = str(error)
-        if deploy_started:
+        if deploy_started and args.restore_backup is not None:
+            message += "\nПри наличии созданных ресурсов завершите их удаление командой destroy."
+        elif deploy_started:
             message += (
                 "\nУстраните причину ошибки и повторите из этого же клона с тем же профилем YC:"
                 "\n  poetry run python scripts/lab.py deploy --yc-profile"
