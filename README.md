@@ -17,13 +17,38 @@ Terraform создаёт две ВМ с Ubuntu 24.04. У каждой ВМ 2 vCP
 | `dz12-web` | WordPress и MariaDB | Приватный адрес. SSH через входную ВМ, доступ в интернет через NAT |
 
 ```mermaid
-flowchart LR
-    O[Оператор] -->|HTTPS 443| T[Traefik на dz12-edge]
-    O -->|SSH 22| C[Управляющий узел и etcd на dz12-edge]
-    T -->|Ingress и Service| W[WordPress на dz12-web]
-    W -->|Service| D[MariaDB на dz12-web]
-    C -->|systemd timer| B[Архив конфигурации и снимок etcd]
+flowchart TB
+    TF[Terraform] -->|создаёт ВМ и сеть| YC
+    O[Оператор] -->|HTTPS 443| T
+    O -->|SSH 22| K
+
+    subgraph YC["Две ВМ в Yandex Cloud"]
+        subgraph EDGE["dz12-edge · управляющий узел"]
+            K["Управляющая часть Kubernetes"]
+            E["etcd · состояние Kubernetes"]
+            T["Под Traefik"]
+            K -->|хранит состояние| E
+        end
+
+        subgraph WEB["dz12-web · рабочий узел"]
+            W["Под WordPress"]
+            D["Под MariaDB"]
+        end
+
+        K -.->|управляет подом| T
+        K -.-> W
+        K -.-> D
+        T -->|Ingress и Service wordpress| W
+        W -->|Service mariadb| D
+    end
+
+    E -->|снимок etcd| B["Резервная копия конфигурации"]
 ```
+
+Kubernetes размещает поды на ВМ и поддерживает число экземпляров,
+заданное в Deployment. Если под WordPress удалить, Kubernetes создаст
+новый. Его IP может измениться, а Traefik продолжит направлять запросы
+через тот же Service. Статьи остаются в MariaDB на постоянном томе.
 
 Манифесты описывают пространство имён, Deployment, Service, Ingress и
 локальные постоянные тома с заявками на них (PV и PVC). ConfigMap хранит
@@ -121,11 +146,21 @@ poetry run python scripts/lab.py verify --yc-profile
 
 ### Резервное копирование
 
-Таймер `dz12-backup.timer` ежедневно обновляет архив на управляющем узле.
-Команды `deploy` и `verify` копируют проверенный архив в
-`.local/cluster-backup.tar.gz`. Архив содержит экспорт ресурсов Kubernetes,
-статические манифесты kubeadm, снимок etcd, сертификаты и закрытые ключи.
-Снимок содержит данные Secret. Архив хранится локально и исключён из Git.
+На управляющем узле таймер `dz12-backup.timer` ежедневно запускает
+`dz12-backup.service`. Первый снимок создаётся при `deploy`, а `verify`
+запускает службу повторно для получения свежей копии.
+
+1. Сценарий создаёт снимок работающего etcd через `etcdctl snapshot save`
+   и сохраняет отчёт `etcdutl snapshot status` с ревизией снимка.
+2. Сценарий экспортирует ресурсы портала и определения томов через
+   `kubectl`. В архив также входят статические манифесты kubeadm,
+   сертификаты, закрытые ключи и конфигурация доступа к Kubernetes.
+3. Готовый архив заменяет предыдущий в `/var/lib/dz12/backup/latest.tar.gz`.
+   Команды `deploy` и `verify` скачивают его по SSH, проверяют состав
+   и ревизию снимка и сохраняют в `.local/cluster-backup.tar.gz`.
+
+Снимок содержит данные Secret. Локальный архив исключён из Git и
+сохраняется после удаления стенда. См. [сценарий резервного копирования](scripts/backup.sh).
 
 Стенд рассчитан на один управляющий и один рабочий узел. Kubernetes использует локальные тома. Резервная копия конфигурации кластера не включает содержимое томов WordPress и MariaDB.
 
