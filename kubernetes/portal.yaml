@@ -1,0 +1,135 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portal
+  namespace: portal
+data:
+  database: wordpress
+  database-user: wordpress
+  database-host: mariadb
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mariadb
+  namespace: portal
+spec:
+  selector: {app: mariadb}
+  ports:
+    - port: 3306
+      name: mysql
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mariadb
+  namespace: portal
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: mariadb}
+  template:
+    metadata:
+      labels: {app: mariadb}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mariadb
+          image: mariadb:11.4
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MARIADB_DATABASE
+              valueFrom:
+                configMapKeyRef: {name: portal, key: database}
+            - name: MARIADB_USER
+              valueFrom:
+                configMapKeyRef: {name: portal, key: database-user}
+            - name: MARIADB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: portal, key: database-password}
+            - name: MARIADB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: portal, key: database-root-password}
+          readinessProbe:
+            exec:
+              command: [healthcheck.sh, --connect, --innodb_initialized]
+            periodSeconds: 5
+          volumeMounts:
+            - name: database
+              mountPath: /var/lib/mysql
+      volumes:
+        - name: database
+          persistentVolumeClaim: {claimName: mariadb}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wordpress
+  namespace: portal
+spec:
+  selector: {app: wordpress}
+  ports:
+    - port: 80
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wordpress
+  namespace: portal
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: wordpress}
+  template:
+    metadata:
+      labels: {app: wordpress}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: wordpress
+          image: wordpress:6.9-php8.3-apache
+          ports:
+            - containerPort: 80
+          env:
+            - name: WORDPRESS_DB_HOST
+              valueFrom:
+                configMapKeyRef: {name: portal, key: database-host}
+            - name: WORDPRESS_DB_NAME
+              valueFrom:
+                configMapKeyRef: {name: portal, key: database}
+            - name: WORDPRESS_DB_USER
+              valueFrom:
+                configMapKeyRef: {name: portal, key: database-user}
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: portal, key: database-password}
+            - name: PORTAL_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: portal, key: admin-password}
+            - name: PORTAL_URL
+              valueFrom:
+                configMapKeyRef: {name: portal-endpoint, key: url}
+            - name: WORDPRESS_CONFIG_EXTRA
+              value: |
+                define('WP_HOME', getenv('PORTAL_URL'));
+                define('WP_SITEURL', getenv('PORTAL_URL'));
+                define('FORCE_SSL_ADMIN', true);
+                define('DISALLOW_FILE_EDIT', true);
+          readinessProbe:
+            tcpSocket: {port: 80}
+            periodSeconds: 5
+          volumeMounts:
+            - name: wordpress
+              mountPath: /var/www/html
+            - name: materials
+              mountPath: /opt/portal
+              readOnly: true
+      volumes:
+        - name: wordpress
+          persistentVolumeClaim: {claimName: wordpress}
+        - name: materials
+          configMap: {name: portal-materials}

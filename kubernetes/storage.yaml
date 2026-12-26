@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: dz12-wordpress
+spec:
+  capacity:
+    storage: 4Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: portal
+    name: wordpress
+  local:
+    path: /var/lib/dz12/wordpress
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [dz12-web]
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: dz12-mariadb
+spec:
+  capacity:
+    storage: 4Gi
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: portal
+    name: mariadb
+  local:
+    path: /var/lib/dz12/mariadb
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: [dz12-web]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wordpress
+  namespace: portal
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: dz12-wordpress
+  resources:
+    requests:
+      storage: 4Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mariadb
+  namespace: portal
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: dz12-mariadb
+  resources:
+    requests:
+      storage: 4Gi
