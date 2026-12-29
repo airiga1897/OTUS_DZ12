@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-ingress
+  namespace: portal
+data:
+  http-snippets: |
+    map $request_uri $public_resource {
+        default 0;
+        "/" 1;
+        "~^/articles/[a-z0-9-]+/$" 1;
+        "~^/wp-content/themes/otus-portal/style\.css(\?ver=[a-zA-Z0-9.-]+)?$" 1;
+        "~^/wp-includes/(css|js)/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_.-]+\.(css|js)(\?ver=[a-zA-Z0-9.-]+)?$" 1;
+    }
+
+    server {
+        listen 8080 default_server;
+        server_name _;
+
+        if ($request_method !~ ^(GET|HEAD)$) {
+            return 405;
+        }
+
+        location ~ ^/(wp-login\.php|wp-admin)(/|$) {
+            return 301 ${PORTAL_URL}$request_uri;
+        }
+
+        location / {
+            if ($public_resource = 0) {
+                return 404;
+            }
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-Proto http;
+            proxy_set_header Authorization "";
+            proxy_set_header Cookie "";
+            proxy_hide_header Set-Cookie;
+            proxy_pass http://wordpress.portal.svc.cluster.local:80;
+        }
+    }
