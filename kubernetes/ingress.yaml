@@ -1,0 +1,124 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nginx-ingress
+  namespace: portal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: nginx-ingress
+  namespace: portal
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, endpoints, pods, secrets, services]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch, update]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: nginx-ingress
+  namespace: portal
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: nginx-ingress}
+subjects:
+  - {kind: ServiceAccount, name: nginx-ingress, namespace: portal}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dz12-nginx-ingress
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [ingressclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [namespaces, nodes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dz12-nginx-ingress
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dz12-nginx-ingress}
+subjects:
+  - {kind: ServiceAccount, name: nginx-ingress, namespace: portal}
+---
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: dz12-nginx
+spec:
+  controller: nginx.org/ingress-controller
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-ingress
+  namespace: portal
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: nginx-ingress}
+  template:
+    metadata:
+      labels: {app: nginx-ingress}
+    spec:
+      serviceAccountName: nginx-ingress
+      nodeSelector:
+        kubernetes.io/hostname: dz12-edge
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      containers:
+        - name: nginx-ingress
+          image: nginx/nginx-ingress:5.8.2
+          args:
+            - -watch-namespace=portal
+            - -ingress-class=dz12-nginx
+            - -nginx-configmaps=portal/nginx-ingress
+            - -default-server-tls-secret=portal/portal-tls
+            - -allow-empty-ingress-host
+            - -default-http-listener-port=8082
+            - -default-https-listener-port=8443
+            - -nginx-status=false
+            - -enable-custom-resources=false
+            - -enable-leader-election=false
+            - -enable-telemetry-reporting=false
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+          ports:
+            - {name: http, containerPort: 8080, hostPort: 80}
+            - {name: https, containerPort: 8443, hostPort: 443}
+          readinessProbe:
+            httpGet: {path: /nginx-ready, port: 8081}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: portal
+  namespace: portal
+spec:
+  ingressClassName: dz12-nginx
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: wordpress
+                port: {number: 80}
